@@ -93,6 +93,8 @@ services:
       LOG_LEVEL:    info
       NODE_ENV:     production
       ADMIN_TOKEN:  change-me-in-production
+      RATE_LIMIT_ALGORITHM: sliding_window  # options: sliding_window | gcra
+      GCRA_BURST_SIZE: 0                    # extra burst requests (gcra only)
     depends_on:
       redis:
         condition: service_healthy
@@ -125,6 +127,8 @@ services:
       LOG_LEVEL:    info
       NODE_ENV:     production
       ADMIN_TOKEN:  change-me-in-production
+      RATE_LIMIT_ALGORITHM: sliding_window
+      GCRA_BURST_SIZE: 0
     depends_on:
       redis:
         condition: service_healthy
@@ -151,6 +155,8 @@ services:
       LOG_LEVEL:    info
       NODE_ENV:     production
       ADMIN_TOKEN:  change-me-in-production
+      RATE_LIMIT_ALGORITHM: sliding_window
+      GCRA_BURST_SIZE: 0
     depends_on:
       redis:
         condition: service_healthy

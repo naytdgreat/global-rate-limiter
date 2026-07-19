@@ -14,6 +14,7 @@
 |---|---|---|
 | Rate Limiter Core | Node.js + TypeScript + Express | Ultra-low-latency HTTP service |
 | Algorithm | Sliding Window Log (Redis ZSET + Lua) | Atomic, race-condition-proof rate limiting |
+| Alternative Algorithm | GCRA (Redis STRING + Lua) | O(1) memory, smoother enforcement, strict spacing |
 | Shared State | Redis 7 | Sub-ms in-memory ops; single source of truth |
 | Analytics Storage | PostgreSQL 16 + TimescaleDB | Time-series hypertables, continuous aggregates |
 | Log Pipeline | Bull (Redis queue) | Async fire-and-forget from hot path |
@@ -252,6 +253,8 @@ You'll see requests handled by different instances (`limiter-1`, `limiter-2`, `l
 | `INSTANCE_ID` | `hostname-pid` | Unique identifier for this replica |
 | `ADMIN_TOKEN` | `dev-admin-token` | Token for admin config endpoints |
 | `LOG_LEVEL` | `info` | Winston log level |
+| `RATE_LIMIT_ALGORITHM` | `sliding_window` | `sliding_window` or `gcra` — selects the rate limiting algorithm |
+| `GCRA_BURST_SIZE` | `0` | GCRA only: extra back-to-back requests allowed above the steady rate. `0` = strict spacing; `N` = N additional rapid-fire requests before throttle |
 | `BATCH_SIZE` | `500` | Log worker DB batch size |
 | `FLUSH_INTERVAL_MS` | `500` | Log worker flush interval |
 
@@ -327,6 +330,21 @@ A rate limiter that blocks ALL traffic when Redis goes down is worse than one th
 - `time_bucket()` aggregate functions run directly on hypertable partitions — 10–100× faster than full-table scans
 - Continuous aggregate views pre-compute hourly/daily stats automatically
 - `add_retention_policy` drops old data at the partition level (no slow DELETEs)
+
+### GCRA vs Sliding Window Log — When to Use Which?
+
+| Criterion | Sliding Window Log | GCRA |
+|---|---|---|
+| Redis memory per client | O(N) — one ZSET member per request | O(1) — one STRING (TAT) per client |
+| Redis ops per check | ZREMRANGEBYSCORE + ZCARD + ZADD | GET + SET |
+| Burst pattern | Allows any N requests inside the rolling window (bursty) | Enforces steady inter-request spacing (smooth) |
+| Window boundary issue | Potential "double spend" at boundary if window is large | None — no fixed boundary |
+| Retry-after accuracy | ms-accurate (oldest entry in ZSET) | ms-accurate (TAT arithmetic) |
+| Configurability | Just limit + windowMs | limit + windowMs + burst_size |
+
+**Rule of thumb**: Use `sliding_window` (default) for general API rate limiting where clients expect quota replenishment at a natural window reset. Use `gcra` for strict throughput enforcement (e.g. messaging buses, streaming APIs) where bursty clients must be throttled at a steady pace.
+
+Switch algorithm by setting `RATE_LIMIT_ALGORITHM=gcra` in `docker-compose.yml` or environment. Both algorithms share the same response format and headers — the only extra header is `X-RateLimit-Algorithm` which identifies which algorithm processed the request.
 
 ---
 

@@ -44,6 +44,7 @@ export function createCheckRouter(
   configStore: ConfigStore,
   logProducer: LogProducer,
   instanceId: string,
+  algorithm: 'sliding_window' | 'gcra' = 'sliding_window',
 ): Router {
   const router = Router();
 
@@ -51,6 +52,8 @@ export function createCheckRouter(
     const startMs = Date.now();
     const requestId = (req.headers['x-request-id'] as string) || uuidv4();
     res.setHeader('X-Request-ID', requestId);
+    // Advertise which algorithm evaluated this request
+    res.setHeader('X-RateLimit-Algorithm', algorithm);
 
     // -------------------------------------------------------------------------
     // 1. Validate request body
