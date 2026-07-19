@@ -1,0 +1,37 @@
+# =============================================================================
+# Dockerfile.worker — Self-contained build (no workspace dependency)
+# =============================================================================
+
+# ---- Stage 1: Builder ----
+FROM node:20-alpine AS builder
+
+WORKDIR /app
+
+# Copy only the log-worker package manifest — install without workspace overhead
+COPY packages/log-worker/package.json ./package.json
+
+# Install ALL deps (devDeps needed for TypeScript compilation)
+RUN npm install
+
+# Copy source files
+COPY packages/log-worker/tsconfig.json ./tsconfig.json
+COPY packages/log-worker/src/ ./src/
+
+# Compile TypeScript → dist/
+RUN npx tsc
+
+# ---- Stage 2: Runner ----
+FROM node:20-alpine AS runner
+
+WORKDIR /app
+
+COPY --from=builder /app/dist/ ./dist/
+COPY --from=builder /app/package.json ./
+
+# Production deps only
+RUN npm install --omit=dev
+
+RUN addgroup -S appgroup && adduser -S appuser -G appgroup
+USER appuser
+
+CMD ["node", "dist/worker.js"]

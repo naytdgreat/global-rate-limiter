@@ -1,0 +1,42 @@
+# =============================================================================
+# Dockerfile.limiter — Self-contained build (no workspace dependency)
+# =============================================================================
+
+# ---- Stage 1: Builder ----
+FROM node:20-alpine AS builder
+
+WORKDIR /app
+
+# Copy only the rate-limiter package manifest
+COPY packages/rate-limiter/package.json ./package.json
+
+# Install ALL deps (devDeps needed for TypeScript compilation)
+RUN npm install
+
+# Copy source
+COPY packages/rate-limiter/tsconfig.json ./tsconfig.json
+COPY packages/rate-limiter/src/ ./src/
+
+# Compile TypeScript → dist/
+RUN npx tsc
+
+# ---- Stage 2: Runner ----
+FROM node:20-alpine AS runner
+
+WORKDIR /app
+
+COPY --from=builder /app/dist/ ./dist/
+COPY --from=builder /app/package.json ./
+
+# Production deps only
+RUN npm install --omit=dev
+
+RUN addgroup -S appgroup && adduser -S appuser -G appgroup
+USER appuser
+
+EXPOSE 3000
+
+HEALTHCHECK --interval=10s --timeout=3s --start-period=15s --retries=3 \
+  CMD wget -qO- http://localhost:3000/health/live || exit 1
+
+CMD ["node", "dist/server.js"]

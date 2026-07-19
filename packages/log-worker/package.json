@@ -1,0 +1,25 @@
+{
+  "name": "@global-rl/log-worker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Async Bull worker — consumes rate-limit log events and writes to TimescaleDB",
+  "main": "dist/worker.js",
+  "scripts": {
+    "dev": "tsx watch src/worker.ts",
+    "build": "tsc",
+    "start": "node dist/worker.js"
+  },
+  "dependencies": {
+    "bull": "^4.16.3",
+    "ioredis": "^5.3.2",
+    "pg": "^8.12.0",
+    "winston": "^3.14.2"
+  },
+  "devDependencies": {
+    "@types/bull": "^4.10.0",
+    "@types/node": "^22.0.0",
+    "@types/pg": "^8.11.6",
+    "tsx": "^4.17.0",
+    "typescript": "^5.5.4"
+  }
+}

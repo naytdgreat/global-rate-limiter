@@ -1,0 +1,24 @@
+{
+  "name": "global-rate-limiter",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Global Rate Limiter as a Service — distributed, HA, sub-millisecond",
+  "workspaces": [
+    "packages/rate-limiter",
+    "packages/log-worker",
+    "packages/dashboard"
+  ],
+  "scripts": {
+    "dev:limiter": "npm run dev --workspace=packages/rate-limiter",
+    "dev:worker": "npm run dev --workspace=packages/log-worker",
+    "dev:dashboard": "npm run dev --workspace=packages/dashboard",
+    "test": "npm run test --workspace=packages/rate-limiter",
+    "test:unit": "npm run test:unit --workspace=packages/rate-limiter",
+    "test:load": "npm run test:load --workspace=packages/rate-limiter",
+    "build:all": "npm run build --workspaces"
+  },
+  "engines": {
+    "node": ">=20.0.0",
+    "npm": ">=10.0.0"
+  }
+}

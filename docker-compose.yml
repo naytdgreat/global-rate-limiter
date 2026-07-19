@@ -1,0 +1,234 @@
+# =============================================================================
+# docker-compose.yml
+# Global Rate Limiter — Full Stack
+#
+# Services:
+#   redis        — In-memory rate-limit state (Sorted Sets)
+#   postgres     — TimescaleDB for analytics
+#   rate-limiter (×3) — Rate limit check service
+#   nginx        — Load balancer across rate-limiter replicas
+#   log-worker   — Async Bull queue consumer → TimescaleDB writer
+#   dashboard    — Next.js real-time analytics dashboard
+#
+# Run:  docker compose up --build
+# Stop: docker compose down -v  (removes volumes)
+# =============================================================================
+
+# ---------------------------------------------------------------------------
+# Networks
+# ---------------------------------------------------------------------------
+networks:
+  internal:
+    driver: bridge
+
+# ---------------------------------------------------------------------------
+# Volumes
+# ---------------------------------------------------------------------------
+volumes:
+  postgres_data:
+    driver: local
+
+# ---------------------------------------------------------------------------
+# Services
+# ---------------------------------------------------------------------------
+services:
+
+  # =========================================================================
+  # Redis — rate-limit state store
+  # =========================================================================
+  redis:
+    image: redis:7-alpine
+    container_name: grl-redis
+    restart: unless-stopped
+    command: redis-server /etc/redis/redis.conf
+    volumes:
+      - ./infra/redis/redis.conf:/etc/redis/redis.conf:ro
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  # =========================================================================
+  # PostgreSQL + TimescaleDB — analytics storage
+  # =========================================================================
+  postgres:
+    image: timescale/timescaledb:latest-pg16
+    container_name: grl-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER:     postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB:       ratelimiter
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ratelimiter"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 20s
+
+  # =========================================================================
+  # Rate Limiter — Replica 1
+  # =========================================================================
+  rate-limiter-1:
+    build:
+      context: .
+      dockerfile: Dockerfile.limiter
+    container_name: grl-limiter-1
+    restart: unless-stopped
+    environment:
+      PORT:         3000
+      REDIS_URL:    redis://redis:6379
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/ratelimiter
+      FAIL_MODE:    open           # fail-open by default
+      INSTANCE_ID:  limiter-1
+      LOG_LEVEL:    info
+      NODE_ENV:     production
+      ADMIN_TOKEN:  change-me-in-production
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/health/live || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+
+  # =========================================================================
+  # Rate Limiter — Replica 2
+  # =========================================================================
+  rate-limiter-2:
+    build:
+      context: .
+      dockerfile: Dockerfile.limiter
+    container_name: grl-limiter-2
+    restart: unless-stopped
+    environment:
+      PORT:         3000
+      REDIS_URL:    redis://redis:6379
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/ratelimiter
+      FAIL_MODE:    open
+      INSTANCE_ID:  limiter-2
+      LOG_LEVEL:    info
+      NODE_ENV:     production
+      ADMIN_TOKEN:  change-me-in-production
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    networks:
+      - internal
+
+  # =========================================================================
+  # Rate Limiter — Replica 3
+  # =========================================================================
+  rate-limiter-3:
+    build:
+      context: .
+      dockerfile: Dockerfile.limiter
+    container_name: grl-limiter-3
+    restart: unless-stopped
+    environment:
+      PORT:         3000
+      REDIS_URL:    redis://redis:6379
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/ratelimiter
+      FAIL_MODE:    open
+      INSTANCE_ID:  limiter-3
+      LOG_LEVEL:    info
+      NODE_ENV:     production
+      ADMIN_TOKEN:  change-me-in-production
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    networks:
+      - internal
+
+  # =========================================================================
+  # Nginx — Load balancer (distributes /check traffic across 3 replicas)
+  # =========================================================================
+  nginx:
+    image: nginx:alpine
+    container_name: grl-nginx
+    restart: unless-stopped
+    volumes:
+      - ./infra/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "80:80"              # Public rate-limit API port
+    depends_on:
+      - rate-limiter-1
+      - rate-limiter-2
+      - rate-limiter-3
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost/nginx-health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  # =========================================================================
+  # Log Worker — Async Bull consumer → TimescaleDB
+  # =========================================================================
+  log-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    container_name: grl-log-worker
+    restart: unless-stopped
+    environment:
+      REDIS_URL:        redis://redis:6379
+      DATABASE_URL:     postgresql://postgres:postgres@postgres:5432/ratelimiter
+      BATCH_SIZE:       500
+      FLUSH_INTERVAL_MS: 500
+      LOG_LEVEL:        info
+      NODE_ENV:         production
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    networks:
+      - internal
+
+  # =========================================================================
+  # Dashboard — Next.js + Socket.io analytics UI
+  # =========================================================================
+  dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile.dashboard
+    container_name: grl-dashboard
+    restart: unless-stopped
+    environment:
+      PORT:         3001
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/ratelimiter
+      NODE_ENV:     production
+    ports:
+      - "3001:3001"           # Dashboard UI: http://localhost:3001
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:3001/api/clients || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
