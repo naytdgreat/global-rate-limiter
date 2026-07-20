@@ -201,6 +201,14 @@ for i in $(seq 1 110); do
 done
 ```
 
+**PowerShell equivalent:**
+```powershell
+1..110 | ForEach-Object {
+  $status = (Invoke-WebRequest -Method POST -Uri "http://localhost/check" -Headers @{"Content-Type"="application/json"} -Body '{"clientId":"client-a","apiTarget":"stripe"}' -UseBasicParsing -SkipHttpErrorCheck).StatusCode
+  Write-Host "Request $_: $status"
+}
+```
+
 Expected: first 100 → `200`, requests 101–110 → `429`.
 
 ### 2. Fail-Open (Circuit Breaker)
@@ -225,11 +233,20 @@ Expected: `200 allowed: true` (fail-open) with a WARN log in the limiter. After 
 All 3 replicas share the same Redis. Their quotas are shared. Verify this by checking the `X-Instance-ID` header in responses while firing requests:
 
 ```bash
+# Bash
 for i in $(seq 1 20); do
   curl -s -D - -X POST http://localhost/check \
     -H "Content-Type: application/json" \
     -d '{"clientId":"client-a","apiTarget":"stripe"}' | grep -E "X-Request-ID|HTTP/"
 done
+```
+
+**PowerShell equivalent:**
+```powershell
+1..20 | ForEach-Object {
+  $resp = Invoke-WebRequest -Method POST -Uri "http://localhost/check" -Headers @{"Content-Type"="application/json"} -Body '{"clientId":"client-a","apiTarget":"stripe"}' -UseBasicParsing -SkipHttpErrorCheck
+  Write-Host "HTTP $($resp.StatusCode) | X-Request-ID: $($resp.Headers['X-Request-ID']) | X-Instance-ID: $($resp.Headers['X-Instance-ID'])"
+}
 ```
 
 You'll see requests handled by different instances (`limiter-1`, `limiter-2`, `limiter-3`) all enforcing the same shared limit.
@@ -376,6 +393,7 @@ To see the stark difference between the two algorithms, you can blast the servic
 **Test 1: Sliding Window Log (Bursty)**
 1. Ensure `RATE_LIMIT_ALGORITHM` is set to `sliding_window` in `docker-compose.yml` and run `docker compose up -d`.
 2. Fire a rapid burst of 80 requests:
+**Bash:**
 ```bash
 for i in {1..80}; do
   curl -s -o /dev/null -w "Req $i: HTTP %{http_code}\n" -X POST http://localhost/check \
@@ -383,11 +401,18 @@ for i in {1..80}; do
     -d '{"clientId":"client-demo","apiTarget":"openai"}'
 done
 ```
+**PowerShell:**
+```powershell
+1..80 | ForEach-Object {
+  $status = (Invoke-WebRequest -Method POST -Uri "http://localhost/check" -Headers @{"Content-Type"="application/json"} -Body '{"clientId":"client-demo","apiTarget":"openai"}' -UseBasicParsing -SkipHttpErrorCheck).StatusCode
+  Write-Host "Req $_: HTTP $status"
+}
+```
 *Result*: You will see exactly 60 requests return `200` (allowed), and the remaining 20 return `429` (denied). It allows the maximum burst instantly.
 
 **Test 2: GCRA (Smooth Pacing)**
 1. Change `RATE_LIMIT_ALGORITHM` to `gcra`, set `GCRA_BURST_SIZE: 5` in `docker-compose.yml`, and run `docker compose up -d`.
-2. Run the exact same bash loop again.
+2. Run the exact same loop again.
 *Result*: You will see only ~6 to 8 requests return `200`, and the remaining 70+ return `429`. Because the limit is 60/min, GCRA enforces a strict pace of 1 request per second. It allows your burst capacity of 5, plus 1 or 2 as the clock ticks during the loop execution, but instantly protects the backend by denying the rest of the rapid burst.
 
 ---
