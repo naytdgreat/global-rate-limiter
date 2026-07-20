@@ -29,6 +29,22 @@ volumes:
     driver: local
 
 # ---------------------------------------------------------------------------
+# Common Environment for Rate Limiters
+# ---------------------------------------------------------------------------
+x-rate-limiter-env: &rate-limiter-env
+  PORT:         3000
+  REDIS_URL:    redis://redis:6379
+  DATABASE_URL: postgresql://postgres:postgres@postgres:5432/ratelimiter
+  FAIL_MODE:    open           # fail-open by default
+  LOG_LEVEL:    info
+  NODE_ENV:     production
+  ADMIN_TOKEN:  change-me-in-production
+  # Change the algorithm globally here:
+  RATE_LIMIT_ALGORITHM: gcra  # options: sliding_window | gcra
+  GCRA_BURST_SIZE: 5          # extra burst requests (gcra only)
+
+
+# ---------------------------------------------------------------------------
 # Services
 # ---------------------------------------------------------------------------
 services:
@@ -85,14 +101,8 @@ services:
     container_name: grl-limiter-1
     restart: unless-stopped
     environment:
-      PORT:         3000
-      REDIS_URL:    redis://redis:6379
-      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/ratelimiter
-      FAIL_MODE:    open           # fail-open by default
+      <<: *rate-limiter-env
       INSTANCE_ID:  limiter-1
-      LOG_LEVEL:    info
-      NODE_ENV:     production
-      ADMIN_TOKEN:  change-me-in-production
     depends_on:
       redis:
         condition: service_healthy
@@ -117,14 +127,8 @@ services:
     container_name: grl-limiter-2
     restart: unless-stopped
     environment:
-      PORT:         3000
-      REDIS_URL:    redis://redis:6379
-      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/ratelimiter
-      FAIL_MODE:    open
+      <<: *rate-limiter-env
       INSTANCE_ID:  limiter-2
-      LOG_LEVEL:    info
-      NODE_ENV:     production
-      ADMIN_TOKEN:  change-me-in-production
     depends_on:
       redis:
         condition: service_healthy
@@ -143,14 +147,8 @@ services:
     container_name: grl-limiter-3
     restart: unless-stopped
     environment:
-      PORT:         3000
-      REDIS_URL:    redis://redis:6379
-      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/ratelimiter
-      FAIL_MODE:    open
+      <<: *rate-limiter-env
       INSTANCE_ID:  limiter-3
-      LOG_LEVEL:    info
-      NODE_ENV:     production
-      ADMIN_TOKEN:  change-me-in-production
     depends_on:
       redis:
         condition: service_healthy

@@ -1,7 +1,10 @@
 /**
  * circuitBreaker.ts
  * =================
- * Wraps the Redis rate-limit check call in an opossum circuit breaker.
+ * Wraps a rate-limit check call in an opossum circuit breaker.
+ *
+ * Works with any limiter that implements the ILimiter interface — currently
+ * both SlidingWindowLimiter and GcraLimiter are supported.
  *
  * Circuit Breaker States:
  *   CLOSED  → normal operation; every call goes to Redis
@@ -25,8 +28,16 @@
  */
 
 import CircuitBreaker from 'opossum';
-import type { SlidingWindowLimiter, CheckOptions, RateLimitResult } from './slidingWindow';
+import type { CheckOptions, RateLimitResult } from './slidingWindow';
 import { logger } from '../utils/logger';
+
+// ---------------------------------------------------------------------------
+// ILimiter — duck-typed interface satisfied by both SlidingWindowLimiter
+// and GcraLimiter. The circuit breaker accepts either.
+// ---------------------------------------------------------------------------
+export interface ILimiter {
+  check(opts: CheckOptions): Promise<RateLimitResult>;
+}
 
 // ---------------------------------------------------------------------------
 // Fallback result — returned when circuit is OPEN
@@ -59,7 +70,7 @@ const FAIL_CLOSED_RESULT: RateLimitResult = {
  * @returns A circuit-broken async function matching the `check` signature
  */
 export function createRateLimiterBreaker(
-  limiter: SlidingWindowLimiter,
+  limiter: ILimiter,
   failMode: 'open' | 'closed' = 'open',
 ): (opts: CheckOptions) => Promise<RateLimitResult> {
 

@@ -6,7 +6,7 @@
  * Bootstraps:
  *   1. Redis connection (ioredis) with reconnect strategy
  *   2. PostgreSQL pool for config lookups
- *   3. SlidingWindowLimiter (loads Lua script via SCRIPT LOAD → EVALSHA)
+ *   3. Rate limiter (SlidingWindowLimiter or GcraLimiter — see RATE_LIMIT_ALGORITHM)
  *   4. CircuitBreaker wrapping the limiter (fail-open by default)
  *   5. ConfigStore with LRU cache + background refresh
  *   6. LogProducer (Bull queue connected to Redis)
@@ -19,6 +19,7 @@ import os from 'os';
 import Redis from 'ioredis';
 import { Pool } from 'pg';
 import { SlidingWindowLimiter } from './limiter/slidingWindow';
+import { GcraLimiter } from './limiter/gcra';
 import { createRateLimiterBreaker } from './limiter/circuitBreaker';
 import { ConfigStore } from './limiter/configStore';
 import { LogProducer } from './queue/logProducer';
@@ -34,6 +35,13 @@ const PORT        = parseInt(process.env.PORT ?? '3000', 10);
 const REDIS_URL   = process.env.REDIS_URL ?? 'redis://localhost:6379';
 const DATABASE_URL = process.env.DATABASE_URL ?? 'postgresql://postgres:postgres@localhost:5432/ratelimiter';
 const FAIL_MODE   = (process.env.FAIL_MODE ?? 'open') as 'open' | 'closed';
+
+// Algorithm selection: 'sliding_window' (default) | 'gcra'
+const RATE_LIMIT_ALGORITHM = (process.env.RATE_LIMIT_ALGORITHM ?? 'sliding_window') as 'sliding_window' | 'gcra';
+
+// GCRA burst size: extra requests allowed above the steady emission rate.
+// 0 = strict (one request per emission_interval); N = N additional rapid-fire requests.
+const GCRA_BURST_SIZE = parseInt(process.env.GCRA_BURST_SIZE ?? '0', 10);
 
 // Unique identifier for this instance (used in logs and analytics)
 const INSTANCE_ID = process.env.INSTANCE_ID ?? `${os.hostname()}-${process.pid}`;
@@ -87,15 +95,24 @@ async function bootstrap(): Promise<void> {
   }
 
   // -----------------------------------------------------------------------
-  // 3. Initialize sliding window limiter & pre-load Lua script
+  // 3. Initialize rate limiter & pre-load Lua script
   // -----------------------------------------------------------------------
-  const slidingWindowLimiter = new SlidingWindowLimiter(redisClient);
-  await slidingWindowLimiter.loadScript();
+  let limiter: SlidingWindowLimiter | GcraLimiter;
+
+  if (RATE_LIMIT_ALGORITHM === 'gcra') {
+    logger.info('Using GCRA rate limiting algorithm', { burstSize: GCRA_BURST_SIZE });
+    limiter = new GcraLimiter(redisClient, GCRA_BURST_SIZE);
+  } else {
+    logger.info('Using Sliding Window Log rate limiting algorithm');
+    limiter = new SlidingWindowLimiter(redisClient);
+  }
+
+  await limiter.loadScript();
 
   // -----------------------------------------------------------------------
   // 4. Wrap limiter in circuit breaker
   // -----------------------------------------------------------------------
-  const rateLimitCheck = createRateLimiterBreaker(slidingWindowLimiter, FAIL_MODE);
+  const rateLimitCheck = createRateLimiterBreaker(limiter, FAIL_MODE);
 
   // -----------------------------------------------------------------------
   // 5. Config store
@@ -115,7 +132,7 @@ async function bootstrap(): Promise<void> {
   app.use(express.json());
 
   // Mount routes
-  app.use(createCheckRouter(rateLimitCheck, configStore, logProducer, INSTANCE_ID));
+  app.use(createCheckRouter(rateLimitCheck, configStore, logProducer, INSTANCE_ID, RATE_LIMIT_ALGORITHM));
   app.use(createConfigRouter(configStore));
   app.use(createHealthRouter(redisClient));
 
