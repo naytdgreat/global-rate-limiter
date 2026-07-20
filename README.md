@@ -205,7 +205,7 @@ done
 ```powershell
 1..110 | ForEach-Object {
   $status = (Invoke-WebRequest -Method POST -Uri "http://localhost/check" -Headers @{"Content-Type"="application/json"} -Body '{"clientId":"client-a","apiTarget":"stripe"}' -UseBasicParsing -SkipHttpErrorCheck).StatusCode
-  Write-Host "Request $_: $status"
+  Write-Host "Request $($_): $status"
 }
 ```
 
@@ -405,7 +405,7 @@ done
 ```powershell
 1..80 | ForEach-Object {
   $status = (Invoke-WebRequest -Method POST -Uri "http://localhost/check" -Headers @{"Content-Type"="application/json"} -Body '{"clientId":"client-demo","apiTarget":"openai"}' -UseBasicParsing -SkipHttpErrorCheck).StatusCode
-  Write-Host "Req $_: HTTP $status"
+  Write-Host "Req $($_): HTTP $status"
 }
 ```
 *Result*: You will see exactly 60 requests return `200` (allowed), and the remaining 20 return `429` (denied). It allows the maximum burst instantly.
