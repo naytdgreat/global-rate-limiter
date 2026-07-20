@@ -116,6 +116,10 @@ FROM request_logs
 GROUP BY bucket, client_id, api_target
 WITH NO DATA;
 
+-- Explicitly enable real-time aggregation (combines materialized data with recent unmaterialized raw data)
+ALTER MATERIALIZED VIEW hourly_stats SET (timescaledb.materialized_only = false);
+ALTER MATERIALIZED VIEW daily_stats SET (timescaledb.materialized_only = false);
+
 SELECT add_continuous_aggregate_policy(
   'daily_stats',
   start_offset => INTERVAL '35 days',

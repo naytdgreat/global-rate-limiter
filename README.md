@@ -344,7 +344,14 @@ A rate limiter that blocks ALL traffic when Redis goes down is worse than one th
 
 **Rule of thumb**: Use `sliding_window` (default) for general API rate limiting where clients expect quota replenishment at a natural window reset. Use `gcra` for strict throughput enforcement (e.g. messaging buses, streaming APIs) where bursty clients must be throttled at a steady pace.
 
-Switch algorithm by setting `RATE_LIMIT_ALGORITHM=gcra` in `docker-compose.yml` or environment. Both algorithms share the same response format and headers — the only extra header is `X-RateLimit-Algorithm` which identifies which algorithm processed the request.
+Switch algorithm by modifying the `RATE_LIMIT_ALGORITHM` variable under the `x-rate-limiter-env` YAML anchor at the top of `docker-compose.yml`. This ensures that all 3 replicas use the same configuration globally:
+```yaml
+x-rate-limiter-env: &rate-limiter-env
+  # ...
+  RATE_LIMIT_ALGORITHM: gcra  # options: sliding_window | gcra
+  GCRA_BURST_SIZE: 5          # extra burst requests (gcra only)
+```
+Both algorithms share the same response format and headers — the only extra header is `X-RateLimit-Algorithm` which identifies which algorithm processed the request.
 
 ---
 
